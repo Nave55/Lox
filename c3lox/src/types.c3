@@ -9,3 +9,7 @@ alias Int32 = int; // int / long / int32_t
 alias Uint64 = ulong; // uint64_t
 alias Int64 = long; // long long
 alias ParseFn = fn void(Vm*, bool);
+
+// Native functions get their arguments as a slice of the VM stack
+// instead of (argCount, Value* args).
+alias NativeFn = fn Value(Value[] args);

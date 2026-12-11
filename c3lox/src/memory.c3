@@ -2,6 +2,9 @@ module c3lox;
 
 fn void Vm.free(Vm* vm) {
 	vm.free_objects();
+	vm.objects.free();
+	vm.globals.free();
+	mem::free(vm.stack);
 }
 
 fn void Vm.free_objects(Vm* vm) {

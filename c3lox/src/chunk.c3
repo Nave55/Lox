@@ -28,6 +28,7 @@ constset Op : inline Uint8 {
 	JUMP_IF_FALSE,
 	JUMP_IF_TRUE,
 	LOOP,
+	CALL,
 	RETURN,
 }
 

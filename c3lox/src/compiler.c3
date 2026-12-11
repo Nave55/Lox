@@ -1,6 +1,7 @@
 module c3lox;
 
 import std::io;
+import std::collections::list;
 import std::collections::map;
 
 enum Prec : Uint8 {
@@ -25,7 +26,7 @@ struct ParseRule {
 
 // c3fmt off
 const ParseRule*[*] RULE = {
-	[TokenType.LEFT_PAREN]    = &&{ &grouping, null,    Prec.NONE },
+	[TokenType.LEFT_PAREN]    = &&{ &grouping, &call,   Prec.CALL },
 	[TokenType.RIGHT_PAREN]   = &&{ null,      null,    Prec.NONE },
 	[TokenType.LEFT_BRACE]    = &&{ null,      null,    Prec.NONE },
 	[TokenType.RIGHT_BRACE]   = &&{ null,      null,    Prec.NONE },
@@ -91,27 +92,65 @@ struct Loop {
 	Loop* enclosing;
 }
 
-struct Compiler {
-	Local[UINT8_COUNT] locals;
-	HashMap{String, Uint8} global_map;
-	LoxScanner scanner;
-	Parser parser;
-	sz locals_count;
-	sz scope_depth;
-	Loop* current_loop;
+enum FunctionType : Uint8 {
+	FUNCTION,
+	SCRIPT,
 }
 
-fn void Compiler.init(Compiler* compiler, Allocator alloc) {
-	compiler.global_map.init(alloc, 16);
+// Everything that is specific to the one function currently being compiled.
+// (The book's `Compiler` struct.)
+struct FnCompiler {
+	Obj* function;                    // FUNC object being filled in
+	FunctionType type;
+	Local[UINT8_COUNT] locals;
+	sz locals_count;
+	sz scope_depth;
+	Loop* current_loop;               // per function: `break` can't escape a fun
+	HashMap{String, Uint8} global_map; // per function: each one has its own constant table
+}
+
+// The shared front end: one scanner, one parser, and a stack of function
+// compilers. The stack is a List of pointers instead of the book's
+// `enclosing` linked list. Each FnCompiler lives on the C stack in
+// compile()/function(), so the pointers stay valid even when the List grows.
+struct Compiler {
+	LoxScanner scanner;
+	Parser parser;
+	List{FnCompiler*} fns;
 }
 
 fn void Compiler.reset(Compiler* compiler, char[] source) {
 	compiler.scanner.init(source);
-	compiler.global_map.clear();
-	compiler.locals_count = 0;
-	compiler.scope_depth = 0;
-	compiler.current_loop = null;
+	compiler.fns.init(tmem, 8);
+	compiler.parser.had_error = false;
+	compiler.parser.panic_mode = false;
 }
+
+fn void FnCompiler.init(FnCompiler* fc, Vm* vm, FunctionType type) {
+	fc.type = type;
+	fc.locals_count = 0;
+	fc.scope_depth = 0;
+	fc.current_loop = null;
+	fc.global_map.init(tmem, 16);
+	fc.function = vm.allocate_function();
+
+	// init runs right after the function's name was consumed.
+	if (type != SCRIPT) {
+		fc.function.data.as_func.name = vm.compiler.parser.previous.lexeme.copy(mem);
+	}
+
+	// Slot 0 is reserved for the VM (it holds the function being called).
+	// An empty name means user code can never refer to it.
+	Local* local = &fc.locals[fc.locals_count++];
+	local.depth = 0;
+	local.name.lexeme = "";
+
+	vm.compiler.fns.push(fc);
+}
+
+fn FnCompiler* current(Vm* vm) => vm.compiler.fns[vm.compiler.fns.len() - 1];
+fn ObjFunction* current_function(Vm* vm) => &current(vm).function.data.as_func;
+fn Chunk* current_chunk(Vm* vm) => &current_function(vm).chunk;
 
 fn void error_at(Vm* vm, LoxToken* token, String message) {
 	if (vm.compiler.parser.panic_mode) return;
@@ -139,10 +178,14 @@ fn void error_at_current(Vm* vm, String message) {
 }
 
 fn void emit_byte(Vm* vm, Uint8 byte) {
-	vm.chunk.write(byte, vm.compiler.parser.previous.line);
+	current_chunk(vm).write(byte, vm.compiler.parser.previous.line);
 }
 
-fn void emit_return(Vm* vm) => emit_byte(vm, Op.RETURN);
+// Falling off the end of a function implicitly returns nil.
+fn void emit_return(Vm* vm) {
+	emit_byte(vm, Op.NIL);
+	emit_byte(vm, Op.RETURN);
+}
 
 fn void emit_bytes(Vm* vm, Uint8 byte1, Uint8 byte2) {
 	emit_byte(vm, byte1);
@@ -152,7 +195,7 @@ fn void emit_bytes(Vm* vm, Uint8 byte1, Uint8 byte2) {
 fn void emit_loop(Vm* vm, sz loop_start) {
 	emit_byte(vm, Op.LOOP);
 
-	sz offset = vm.chunk.count() - loop_start + 2;
+	sz offset = current_chunk(vm).count() - loop_start + 2;
 	if (offset > UINT16_MAX) error(vm, "Loop body too large.");
 
 	emit_byte(vm, (Uint8)((offset >> 8) & 0xff));
@@ -163,7 +206,7 @@ fn sz emit_jump(Vm* vm, Uint8 instruction) {
 	emit_byte(vm, instruction);
 	emit_byte(vm, 0xff);
 	emit_byte(vm, 0xff);
-	return vm.chunk.count() - 2;
+	return current_chunk(vm).count() - 2;
 }
 
 fn void advance(Vm* vm) {
@@ -224,7 +267,7 @@ fn void expression(Vm* vm) {
 }
 
 fn Uint8 make_constant(Vm* vm, Value value) {
-	sz constant = vm.chunk.add_constant(value);
+	sz constant = current_chunk(vm).add_constant(value);
 	if (constant > UINT8_MAX) {
 		error(vm, "Too many constants in one chunk.");
 		return 0;
@@ -234,11 +277,12 @@ fn Uint8 make_constant(Vm* vm, Value value) {
 }
 
 fn Uint8 identifier_constant(Vm* vm, LoxToken* name) {
-	Uint8? val = vm.compiler.global_map.get(name.lexeme);
+	FnCompiler* fc = current(vm);
+	Uint8? val = fc.global_map.get(name.lexeme);
 	if (try val) return val;
 
 	Uint8 idx = make_constant(vm, obj_val(vm.allocate_ident(name.lexeme)));
-	vm.compiler.global_map.set(name.lexeme, idx);
+	fc.global_map.set(name.lexeme, idx);
 	return idx;
 }
 
@@ -291,6 +335,28 @@ fn void grouping(Vm* vm, bool can_assign) {
 	consume(vm, RIGHT_PAREN, "Expect ')' after compiler_expression.");
 }
 
+fn Uint8 argument_list(Vm* vm) {
+	Uint8 arg_count = 0;
+	if (!check(vm, RIGHT_PAREN)) {
+		do {
+			expression(vm);
+			if (arg_count == 255) {
+				error(vm, "Can't have more than 255 arguments.");
+			}
+			arg_count++;
+		} while (match(vm, COMMA));
+	}
+
+	consume(vm, RIGHT_PAREN, "Expect ')' after arguments.");
+	return arg_count;
+}
+
+// `(` as an infix operator: the callee is already on the stack.
+fn void call(Vm* vm, bool can_assign) {
+	Uint8 arg_count = argument_list(vm);
+	emit_bytes(vm, Op.CALL, arg_count);
+}
+
 fn void unary(Vm* vm, bool can_assign) {
 	TokenType operator_type = vm.compiler.parser.previous.type;
 	parse_precedence(vm, UNARY);
@@ -330,14 +396,15 @@ fn void emit_constant(Vm* vm, Value value) {
 }
 
 fn void patch_jump(Vm* vm, sz offset) {
-	sz jump = vm.chunk.count() - offset - 2;
+	Chunk* chunk = current_chunk(vm);
+	sz jump = chunk.count() - offset - 2;
 
 	if (jump > UINT16_MAX) {
 		error(vm, "Too much code to jump over.");
 	}
 
-	vm.chunk.code[offset] = (Uint8)((jump >> 8) & 0xff);
-	vm.chunk.code[offset + 1] = (Uint8)(jump & 0xff);
+	chunk.code[offset] = (Uint8)((jump >> 8) & 0xff);
+	chunk.code[offset + 1] = (Uint8)(jump & 0xff);
 }
 
 fn void number(Vm* vm, bool can_assign) {
@@ -374,60 +441,79 @@ fn void literal(Vm* vm, bool can_assign) {
 	}
 }
 
-fn void end(Vm* vm) {
+// Finishes the innermost function, pops its compiler, and hands back the
+// finished FUNC object.
+fn Obj* end_compiler(Vm* vm) {
 	emit_return(vm);
+	Obj* function = current(vm).function;
+
 	$if $feat(DEBUG_PRINT_CODE):
-		if (!vm.compiler.parser.had_error) vm.chunk.disassemble_chunk("code");
+		if (!vm.compiler.parser.had_error) {
+			ObjFunction* func = &function.data.as_func;
+			func.chunk.disassemble_chunk(func.name.len > 0 ? func.name : "<script>");
+		}
 	$endif
+
+	(void)vm.compiler.fns.pop();
+	return function;
 }
 
 fn void begin_scope(Vm* vm) {
-	vm.compiler.scope_depth++;
+	current(vm).scope_depth++;
 }
 
 fn void end_scope(Vm* vm) {
-	vm.compiler.scope_depth--;
-	while (vm.compiler.locals_count > 0
-		&& vm.compiler.locals[vm.compiler.locals_count - 1].depth > vm.compiler.scope_depth) {
+	FnCompiler* fc = current(vm);
+	fc.scope_depth--;
+	while (fc.locals_count > 0 && fc.locals[fc.locals_count - 1].depth > fc.scope_depth) {
 		emit_byte(vm, Op.POP);
-		vm.compiler.locals_count--;
+		fc.locals_count--;
 	}
 }
 
 fn bool identifiers_equal(LoxToken* a, LoxToken* b) {
 	if (a.lexeme.len != b.lexeme.len) return false;
-	return (a.lexeme == b.lexeme);
+	// Compare contents explicitly; the two lexemes are different slices.
+	foreach (i, c : a.lexeme) {
+		if (c != b.lexeme[i]) return false;
+	}
+	return true;
 }
 
 fn sz resolve_local(Vm* vm, LoxToken* name) {
-	for (sz i = vm.compiler.locals_count - 1; i >= 0; i--) {
-		Local* local = &vm.compiler.locals[i];
+	FnCompiler* fc = current(vm);
+	for (sz i = fc.locals_count - 1; i >= 0; i--) {
+		Local* local = &fc.locals[i];
 		if (identifiers_equal(name, &local.name)) {
 			if (local.depth == -1) {
 				error(vm, "Can't read local variable in its own initializer.");
 			}
+			return i;
 		}
-		return i;
 	}
 	return -1;
 }
 
 fn void add_local(Vm* vm, LoxToken name) {
-	if (vm.compiler.locals_count == UINT8_COUNT) {
-		error(vm, "Too man local variables in functions");
+	FnCompiler* fc = current(vm);
+	if (fc.locals_count == UINT8_COUNT) {
+		error(vm, "Too many local variables in function.");
 		return;
 	}
-	Local* local = &vm.compiler.locals[vm.compiler.locals_count++];
+	Local* local = &fc.locals[fc.locals_count++];
 	local.name = name;
 	local.depth = -1;
 }
 
 fn void mark_initialized(Vm* vm) {
-	vm.compiler.locals[vm.compiler.locals_count - 1].depth = vm.compiler.scope_depth;
+	FnCompiler* fc = current(vm);
+	// A top-level fun declaration binds a global: no local to mark.
+	if (fc.scope_depth == 0) return;
+	fc.locals[fc.locals_count - 1].depth = fc.scope_depth;
 }
 
 fn void define_variable(Vm* vm, Uint8 global) {
-	if (vm.compiler.scope_depth > 0) {
+	if (current(vm).scope_depth > 0) {
 		mark_initialized(vm);
 		return;
 	}
@@ -444,6 +530,20 @@ fn void print_statement(Vm* vm) {
 	expression(vm);
 	consume(vm, SEMICOLON, "Expect ';' after value.");
 	emit_byte(vm, Op.PRINT);
+}
+
+fn void return_statement(Vm* vm) {
+	if (current(vm).type == SCRIPT) {
+		error(vm, "Can't return from top-level code.");
+	}
+
+	if (match(vm, SEMICOLON)) {
+		emit_return(vm);
+	} else {
+		expression(vm);
+		consume(vm, SEMICOLON, "Expect ';' after return value.");
+		emit_byte(vm, Op.RETURN);
+	}
 }
 
 fn void if_statement(Vm* vm) {
@@ -464,17 +564,18 @@ fn void if_statement(Vm* vm) {
 }
 
 fn void continue_statement(Vm* vm) {
-	if (vm.compiler.current_loop == null) {
+	FnCompiler* fc = current(vm);
+	if (fc.current_loop == null) {
 		error(vm, "Can't use 'continue' outside of a loop.");
 		return;
 	}
 
 	consume(vm, SEMICOLON, "Expect ';' after 'continue'.");
 
-	Loop* loop = vm.compiler.current_loop;
+	Loop* loop = fc.current_loop;
 
-	for (sz i = vm.compiler.locals_count; i > 0; i--) {
-		Local* local = &vm.compiler.locals[i - 1];
+	for (sz i = fc.locals_count; i > 0; i--) {
+		Local* local = &fc.locals[i - 1];
 		if (local.depth <= loop.scope_depth) break;
 		emit_byte(vm, Op.POP);
 	}
@@ -483,22 +584,23 @@ fn void continue_statement(Vm* vm) {
 }
 
 fn void break_statement(Vm* vm) {
-	if (vm.compiler.current_loop == null) {
+	FnCompiler* fc = current(vm);
+	if (fc.current_loop == null) {
 		error(vm, "Can't use 'break' outside of a loop.");
 		return;
 	}
 
 	consume(vm, SEMICOLON, "Expect ';' after 'break'.");
 
-	Loop* loop = vm.compiler.current_loop;
+	Loop* loop = fc.current_loop;
 
 	if (loop.break_count == MAX_BREAKS) {
 		error(vm, "Too many break statements in loop.");
 		return;
 	}
 
-	for (sz i = vm.compiler.locals_count; i > 0; i--) {
-		Local* local = &vm.compiler.locals[i - 1];
+	for (sz i = fc.locals_count; i > 0; i--) {
+		Local* local = &fc.locals[i - 1];
 		if (local.depth <= loop.scope_depth) break;
 		emit_byte(vm, Op.POP);
 	}
@@ -521,7 +623,7 @@ fn void for_statement(Vm* vm) {
 		expression_statement(vm);
 	}
 
-	sz loop_start =  vm.chunk.count();
+	sz loop_start = current_chunk(vm).count();
 	sz exit_jump  = -1;
 
 	if (!match(vm, SEMICOLON)) {
@@ -537,7 +639,7 @@ fn void for_statement(Vm* vm) {
 	if (!match(vm, RIGHT_PAREN)) {
 		sz body_jump = emit_jump(vm, Op.JUMP);
 
-		sz increment_start = vm.chunk.count();
+		sz increment_start = current_chunk(vm).count();
 		continue_target = increment_start;
 
 		expression(vm);
@@ -555,11 +657,11 @@ fn void for_statement(Vm* vm) {
 	Loop loop = {
 		.continue_target = continue_target,
 		.break_count = 0,
-		.scope_depth = vm.compiler.scope_depth,
-		.enclosing = vm.compiler.current_loop,
+		.scope_depth = current(vm).scope_depth,
+		.enclosing = current(vm).current_loop,
 	};
 
-	vm.compiler.current_loop = &loop;
+	current(vm).current_loop = &loop;
 
 	statement(vm);
 
@@ -576,20 +678,20 @@ fn void for_statement(Vm* vm) {
 
 	end_scope(vm);
 
-	vm.compiler.current_loop = loop.enclosing;
+	current(vm).current_loop = loop.enclosing;
 }
 
 fn void while_statement(Vm* vm) {
-	sz loop_start = vm.chunk.count();
+	sz loop_start = current_chunk(vm).count();
 
 	Loop loop = {
 		.continue_target = loop_start,
 		.break_count = 0,
-		.scope_depth = vm.compiler.scope_depth,
-		.enclosing = vm.compiler.current_loop,
+		.scope_depth = current(vm).scope_depth,
+		.enclosing = current(vm).current_loop,
 	};
 
-	vm.compiler.current_loop = &loop;
+	current(vm).current_loop = &loop;
 
 	consume(vm, LEFT_PAREN, "Expect '(' after 'while'.");
 	expression(vm);
@@ -609,7 +711,7 @@ fn void while_statement(Vm* vm) {
 		patch_jump(vm, loop.break_jumps[i]);
 	}
 
-	vm.compiler.current_loop = loop.enclosing;
+	current(vm).current_loop = loop.enclosing;
 }
 
 fn void statement(Vm* vm) {
@@ -623,6 +725,8 @@ fn void statement(Vm* vm) {
 		for_statement(vm);
 	} else if (match(vm, IF)) {
 		if_statement(vm);
+	} else if (match(vm, RETURN)) {
+		return_statement(vm);
 	} else if (match(vm, WHILE)) {
 		while_statement(vm);
 	} else if (match(vm, LEFT_BRACE)) {
@@ -635,12 +739,13 @@ fn void statement(Vm* vm) {
 }
 
 fn void declare_variable(Vm* vm) {
-	if (vm.compiler.scope_depth == 0) return;
+	FnCompiler* fc = current(vm);
+	if (fc.scope_depth == 0) return;
 
 	LoxToken* name = &vm.compiler.parser.previous;
-	for (sz i = vm.compiler.locals_count - 1; i >= 0; i--) {
-		Local* local = &vm.compiler.locals[i];
-		if (local.depth != -1 && local.depth < vm.compiler.scope_depth) {
+	for (sz i = fc.locals_count - 1; i >= 0; i--) {
+		Local* local = &fc.locals[i];
+		if (local.depth != -1 && local.depth < fc.scope_depth) {
 			break;
 		}
 
@@ -655,7 +760,7 @@ fn Uint8 parse_variable(Vm* vm, String error_message) {
 	consume(vm, IDENTIFIER, error_message);
 
 	declare_variable(vm);
-	if (vm.compiler.scope_depth > 0) return 0;
+	if (current(vm).scope_depth > 0) return 0;
 
 	return identifier_constant(vm, &vm.compiler.parser.previous);
 }
@@ -672,8 +777,46 @@ fn void var_declaration(Vm* vm) {
 	define_variable(vm, global);
 }
 
+// Compiles the parameter list and body into a new FUNC object, then emits
+// code in the *enclosing* function to load it as a constant.
+fn void function(Vm* vm, FunctionType type) {
+	FnCompiler fc;
+	fc.init(vm, type);
+	// No matching end_scope: the whole FnCompiler is thrown away at the end.
+	begin_scope(vm);
+
+	consume(vm, LEFT_PAREN, "Expect '(' after function name.");
+	if (!check(vm, RIGHT_PAREN)) {
+		do {
+			ObjFunction* func = current_function(vm);
+			func.arity++;
+			if (func.arity > 255) {
+				error_at_current(vm, "Can't have more than 255 parameters.");
+			}
+			Uint8 constant = parse_variable(vm, "Expect parameter name.");
+			define_variable(vm, constant);
+		} while (match(vm, COMMA));
+	}
+	consume(vm, RIGHT_PAREN, "Expect ')' after parameters.");
+	consume(vm, LEFT_BRACE, "Expect '{' before function body.");
+	block(vm);
+
+	Obj* func = end_compiler(vm);
+	emit_bytes(vm, Op.CONSTANT, make_constant(vm, obj_val(func)));
+}
+
+fn void fun_declaration(Vm* vm) {
+	Uint8 global = parse_variable(vm, "Expect function name.");
+	// Initialized before the body compiles, so the function can recurse.
+	mark_initialized(vm);
+	function(vm, FUNCTION);
+	define_variable(vm, global);
+}
+
 fn void declaration(Vm* vm) {
-	if (match(vm, VAR)) {
+	if (match(vm, FUN)) {
+		fun_declaration(vm);
+	} else if (match(vm, VAR)) {
 		var_declaration(vm);
 	} else {
 		statement(vm);
@@ -686,7 +829,7 @@ fn void block(Vm* vm) {
 		declaration(vm);
 	}
 
-	consume(vm, RIGHT_BRACE, "Expect '} after block");
+	consume(vm, RIGHT_BRACE, "Expect '}' after block.");
 }
 
 fn void synchronize(Vm* vm) {
@@ -709,16 +852,20 @@ fn void synchronize(Vm* vm) {
 		advance(vm);
 	}
 }
-fn bool compile(Vm* vm, char[] source) {
+
+// Compiles the whole program into the implicit top-level <script> function.
+fn Obj*? compile(Vm* vm, char[] source) {
 	vm.compiler.reset(source);
 
-	vm.compiler.parser.had_error = false;
-	vm.compiler.parser.panic_mode = false;
+	FnCompiler script;
+	script.init(vm, SCRIPT);
 
 	advance(vm);
 	while (!match(vm, EOF)) {
 		declaration(vm);
 	}
-	end(vm);
-	return !vm.compiler.parser.had_error;
+
+	Obj* function = end_compiler(vm);
+	if (vm.compiler.parser.had_error) return COMPILE_ERROR~;
+	return function;
 }

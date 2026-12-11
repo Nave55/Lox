@@ -10,15 +10,20 @@ fn void run_file(String path) => @pool() {
 		os::exit(74);
 	}
 
+	// The VM's object list and globals live across the whole run (and across
+	// REPL lines), so they use the heap allocator, not tmem.
 	Vm vm;
-	vm.init(tmem);
-	vm.interpret(con) ?? os::exit(65);
-	vm.free_objects();
+	vm.init(mem);
+	defer vm.free();
+	if (catch err = vm.interpret(con)) {
+		os::exit(err == COMPILE_ERROR ? 65 : 70);
+	}
 }
 
 fn void repl() => @pool() {
 	Vm vm;
-	vm.init(tmem);
+	vm.init(mem);
+	defer vm.free();
 
 	io::printn("-----------------------------------------");
 	io::printn("                 LOX REPL                ");
@@ -32,7 +37,6 @@ fn void repl() => @pool() {
 				continue;
 			}
 			if (line == ":q" || line == "exit") {
-				vm.free_objects();
 				return;
 			}
 			@catch(vm.interpret(line));

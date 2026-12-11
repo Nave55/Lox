@@ -51,10 +51,10 @@ fn bool values_equal(Value a, Value b) {
 		case NIL: return true;
 		case NUMBER: return math::abs(as_num(a) - as_num(b)) < 1e-9;
 		case OBJ:
-			switch (as_obj(a).tag) {
-				case STRING: return as_string(a).equals(as_string(b));
+			if (obj_type(a) != obj_type(b)) return false;
+			switch (obj_type(a)) {
+				case STRING: return as_string(a) == as_string(b); // compares contents
+				default: return as_obj(a) == as_obj(b); // functions, natives: identity
 			}
 	}
-
-	return false;
 }

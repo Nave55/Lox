@@ -6,3 +6,5 @@ resources/*.lox
 *.exe
 *.rdi
 *.pdb
+*.ps1
+*.sh

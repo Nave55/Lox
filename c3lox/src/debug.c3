@@ -30,7 +30,7 @@ fn sz Chunk.disassemble_instruction(Chunk* chunk, sz offset) {
 		case Op.SET_LOCAL:     return byte_instruction("SET_LOCAL", chunk, offset);
 		case Op.GET_GLOBAL:    return constant_instruction("GET_GLOBAL", chunk, offset);
 		case Op.DEFINE_GLOBAL: return constant_instruction("DEFINE_GLOBAL", chunk, offset);
-    case Op.SET_GLOBAL:    return constant_instruction("SET_GLOBAL", chunk, offset);
+		case Op.SET_GLOBAL:    return constant_instruction("SET_GLOBAL", chunk, offset);
 		case Op.EQUAL:         return simple_instruction("EQUAL", offset);
 		case Op.GREATER:       return simple_instruction("GREATER", offset);
 		case Op.LESS:          return simple_instruction("LESS", offset);
@@ -46,6 +46,7 @@ fn sz Chunk.disassemble_instruction(Chunk* chunk, sz offset) {
 		case Op.JUMP_IF_FALSE: return jump_instruction("JUMP_IF_FALSE", 1, chunk, offset);
 		case Op.JUMP_IF_TRUE:  return jump_instruction("JUMP_IF_TRUE", 1, chunk, offset);
 		case Op.LOOP:          return jump_instruction("LOOP", -1, chunk, offset);
+		case Op.CALL:          return byte_instruction("CALL", chunk, offset);
 		case Op.RETURN:        return simple_instruction("RETURN", offset);
 		default:
 			io::printfn("Unknown opcode %s", instruction);
@@ -84,6 +85,7 @@ fn void print_value(Value val) {
 	switch (val.tag) {
 		case NUMBER: io::printf("%g", val.val.as_num);
 		case BOOL: io::printf("%s", val.val.as_bool);
+		case NIL: io::printf("nil");
 		case OBJ: print_object(val);
 		default: io::printf("DEFAULT");
 	}
