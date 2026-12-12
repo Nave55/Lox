@@ -1,102 +1,54 @@
 {-# LANGUAGE OverloadedStrings #-}
-module Builtins where
+module Builtins (builtIns) where
 
 import Types
 import Helpers
-import System.IO.Unsafe      (unsafePerformIO)
-import Data.Time.Clock.POSIX (getPOSIXTime)
-import Data.Maybe            (fromMaybe)
+import Data.Time.Clock.POSIX      (getPOSIXTime)
+import Control.Monad.IO.Class     (liftIO)
+import Control.Monad.Trans.Except (throwE)
 
 import qualified Data.ByteString.Char8 as BS
 
-builtinClock :: LoxCallable
-builtinClock =
-  LoxCallable
-    { lc_arity = 0
-    , lc_call  = \interp _ _ ->
-        unsafePerformIO $ do
-          t <- getPOSIXTime
-          pure (Right ([], L_NUMBER (realToFrac t), interp))
-    }
+native :: BS.ByteString -> Int -> (Token -> [LoxValue] -> Eval LoxValue) -> (BS.ByteString, LoxNative)
+native name arity fn = (name, LoxNative name arity fn)
 
-builtinEcho :: LoxCallable
-builtinEcho =
-  LoxCallable
-    { lc_arity = 1
-    , lc_call  = \interp _ args ->
-        case args of
-          [lit] ->
-            let out = loxValueShow lit
-            in Right ([out], L_NIL, interp)
+typeError :: Token -> BS.ByteString -> Eval a
+typeError tok msg = throwE (U_ERROR (loxError (t_line tok) msg))
 
-          _ -> Left "print() expects exactly 1 argument."
-    }
+numBinary :: BS.ByteString -> (Double -> Double -> Double) -> (BS.ByteString, LoxNative)
+numBinary name op = native name 2 $ \tok args ->
+  case args of
+    [L_NUMBER a, L_NUMBER b] -> pure (L_NUMBER (op a b))
+    _ -> typeError tok (name <> "() expects 2 number arguments.")
 
-builtinMin :: LoxCallable
-builtinMin =
-  LoxCallable
-    { lc_arity = 2
-    , lc_call  = \interp tok args ->
-        case args of
-          [L_NUMBER a, L_NUMBER b] -> Right ([], L_NUMBER (min a b), interp)
-          _ -> Left $ loxError (t_line tok) "min() expects exactly 2 number arguments."
-    }
-
-builtinMax :: LoxCallable
-builtinMax =
-  LoxCallable
-    { lc_arity = 2
-    , lc_call  = \interp tok args ->
-        case args of
-          [L_NUMBER a, L_NUMBER b] -> Right ([], L_NUMBER (max a b), interp)
-          _ -> Left $ loxError (t_line tok) "max() expects exactly 2 number arguments."
-    }
-
-builtinMod :: LoxCallable
-builtinMod =
-  LoxCallable
-    { lc_arity = 2
-    , lc_call  = \interp tok args ->
-        case args of
-          [L_NUMBER a, L_NUMBER b] ->
-            let ai  = round a :: Int
-                bi  = round b :: Int
-                out = ai `mod` bi
-            in Right ([], L_NUMBER (fromIntegral out), interp)
-
-          _ -> Left $ loxError (t_line tok) "mod() expects exactly 2 number arguments."
-    }
-
-builtinToStr :: LoxCallable
-builtinToStr =
-  LoxCallable
-    { lc_arity = 1
-    , lc_call  = \interp tok args ->
-        case args of
-          [a] -> Right ([], L_STRING (loxValueShow a), interp)
-          _ -> Left $ loxError (t_line tok) "string() expects exactly 1 literal argument."
-    }
-
-builtinToNum :: LoxCallable
-builtinToNum =
-  LoxCallable
-    { lc_arity = 1
-    , lc_call  = \interp tok args ->
-        case args of
-          [L_STRING a] ->
-              Right ([], L_NUMBER (fromMaybe 0 (bsToDouble a)), interp)
-
-          _ ->
-            Left $ loxError (t_line tok) "double() expects exactly 1 string argument."
-    }
-
-builtIns :: [(BS.ByteString, LoxCallable)]
+builtIns :: [(BS.ByteString, LoxNative)]
 builtIns =
-  [ ("clock",  builtinClock)
-  , ("echo",   builtinEcho)
-  , ("min",    builtinMin)
-  , ("max",    builtinMax)
-  , ("mod",    builtinMod)
-  , ("string", builtinToStr)
-  , ("double", builtinToNum)
+  [ native "clock" 0 $ \_ _ ->
+      L_NUMBER . realToFrac <$> liftIO getPOSIXTime
+
+  , native "echo" 1 $ \_ args -> do
+      liftIO (mapM_ (BS.putStrLn . loxValueShow) args)
+      pure L_NIL
+
+  , numBinary "min" min
+  , numBinary "max" max
+
+  , native "mod" 2 $ \tok args ->
+      case args of
+        [L_NUMBER _, L_NUMBER 0] -> typeError tok "mod() by zero."
+        [L_NUMBER a, L_NUMBER b] ->
+          let ai = round a :: Integer
+              bi = round b :: Integer
+          in pure (L_NUMBER (fromIntegral (ai `mod` bi)))
+        _ -> typeError tok "mod() expects 2 number arguments."
+
+  , native "string" 1 $ \_ args ->
+      case args of
+        [a] -> pure (L_STRING (loxValueShow a))
+        _   -> pure L_NIL
+
+  , native "double" 1 $ \tok args ->
+      case args of
+        [L_STRING a] -> pure (maybe L_NIL L_NUMBER (bsToDouble a))
+        _ -> typeError tok "double() expects 1 string argument."
   ]

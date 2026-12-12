@@ -17,7 +17,7 @@ struct CallFrame {
 struct Vm {
 	CallFrame[FRAMES_MAX] frames;
 	sz frame_count;
-	Value[] stack; // heap-allocated, STACK_MAX long (too big for the C stack)
+	Value[] stack; // heap-allocated
 	sz stack_top;
 	List{Obj*} objects;
 	HashMap{String, Value} globals;

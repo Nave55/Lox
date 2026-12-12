@@ -67,6 +67,7 @@ executable Hlox
         Environments
         Interpreter
         Parser
+        Resolver
         Scanner
         Builtins
         Helpers
@@ -80,6 +81,7 @@ executable Hlox
         base ^>=4.21.0.0,
         time,
         containers,
+        transformers,
         bytestring >= 0.12
 
     -- Directories containing source files.

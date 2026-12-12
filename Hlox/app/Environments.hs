@@ -1,64 +1,60 @@
 {-# LANGUAGE OverloadedStrings #-}
-module Environments where
+module Environments
+  ( envNew
+  , envDefine
+  , envGetAt
+  , envAssignAt
+  , envGetGlobal
+  , envAssignGlobal
+  ) where
 
 import Types
 import Helpers
 
+import Data.IORef
+import Control.Monad.IO.Class     (liftIO)
+import Control.Monad.Trans.Except (throwE)
+
 import qualified Data.ByteString.Char8 as BS
 import qualified Data.Map.Strict       as SM
 
-envInit :: Env
-envInit = Env
-  { e_map        = SM.empty
-  , e_enclosing  = Nothing
-  , e_loop_depth = 0
-  }
+-- | A fresh, empty scope nested inside an optional parent.
+envNew :: Maybe Env -> IO Env
+envNew parent = do
+  ref <- newIORef SM.empty
+  pure Env { e_values = ref, e_enclosing = parent }
 
-envNew :: Env -> Env
-envNew parent = Env
-  { e_map        = SM.empty
-  , e_enclosing  = Just parent
-  , e_loop_depth = e_loop_depth parent
-  }
+envDefine :: Env -> BS.ByteString -> LoxValue -> IO ()
+envDefine env key val = modifyIORef' (e_values env) (SM.insert key val)
 
+-- | Walk exactly @n@ scopes outward. The resolver guarantees the scope exists.
+ancestor :: Env -> Int -> Env
+ancestor env 0 = env
+ancestor env n =
+  case e_enclosing env of
+    Just parent -> ancestor parent (n - 1)
+    Nothing     -> env
 
-envLoopEnter :: Env -> Env
-envLoopEnter env = env { e_loop_depth = e_loop_depth env + 1 }
+undefinedVar :: Token -> Unwind
+undefinedVar tok =
+  U_ERROR (loxError (t_line tok) ("Undefined variable '" <> t_lexeme tok <> "'."))
 
-envLoopExit :: Env -> Env
-envLoopExit env = env { e_loop_depth = e_loop_depth env - 1 }
+-- | Look up a resolved local. @envGetAt env n tok@.
+envGetAt :: Env -> Int -> Token -> Eval LoxValue
+envGetAt env n tok = do
+  vals <- liftIO (readIORef (e_values (ancestor env n)))
+  maybe (throwE (undefinedVar tok)) pure (SM.lookup (t_lexeme tok) vals)
 
-envDefine :: Env -> BS.ByteString -> LoxValue -> Env
-envDefine env key val =
-  env { e_map = SM.insert key val (e_map env) }
+envAssignAt :: Env -> Int -> Token -> LoxValue -> Eval ()
+envAssignAt env n tok val =
+  liftIO (modifyIORef' (e_values (ancestor env n)) (SM.insert (t_lexeme tok) val))
 
-envAssign :: Env -> Token -> LoxValue -> EitherEnv
-envAssign env name val =
-  let key  = t_lexeme name
-      line = t_line name
-  in case SM.lookup key (e_map env) of
-       Just _ ->
-         Right env { e_map = SM.insert key val (e_map env) }
+envGetGlobal :: Env -> Token -> Eval LoxValue
+envGetGlobal globals = envGetAt globals 0
 
-       Nothing ->
-         case e_enclosing env of
-           Just parent ->
-             case envAssign parent name val of
-               Right parent' ->
-                 Right env { e_enclosing = Just parent' }
-               Left e -> Left e
-
-           Nothing ->
-             Left (loxError line ("Undefined variable '" <> key <> "'."))
-
-envGet :: Env -> Token -> EitherLoxValue
-envGet env token =
-  let key  = t_lexeme token
-      line = t_line token
-  in case SM.lookup key (e_map env) of
-       Just v  -> Right v
-       Nothing ->
-         case e_enclosing env of
-           Just parent -> envGet parent token
-           Nothing ->
-             Left (loxError line ("Undefined variable '" <> key <> "'."))
+envAssignGlobal :: Env -> Token -> LoxValue -> Eval ()
+envAssignGlobal globals tok val = do
+  vals <- liftIO (readIORef (e_values globals))
+  if SM.member (t_lexeme tok) vals
+    then liftIO (writeIORef (e_values globals) (SM.insert (t_lexeme tok) val vals))
+    else throwE (undefinedVar tok)

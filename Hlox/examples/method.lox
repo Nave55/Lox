@@ -1,0 +1,4 @@
+class P { init(x) { this.x = x; } bump() { this.x = this.x + 1; } }
+var p = P(1); p.bump(); print p.x;
+var q = p; q.x = 10; print p.x;
+print p == p;

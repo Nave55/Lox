@@ -1,0 +1,10 @@
+for (var i = 0; i < 10; i += 1) { if (i == 2) { continue; } if (i == 5) { break; } print i; }
+var i = "outer"; for (var i = 0; i < 1; i += 1) {} print i;
+var fns = nil; var x = 0;
+while (true) { x += 1; if (x > 3) { break; } }
+print x;
+fun outer() { for (var j = 0; j < 3; j += 1) { while (true) { return j + 100; } } }
+print outer();
+print mod(7, 3); print min(2, 5); print max(2, 5); print string(12) + "!"; print double("3.25") * 2; print double("nope");
+echo("hi");
+print 0.1 + 0.2; print 10 / 4; print 1 / 0;

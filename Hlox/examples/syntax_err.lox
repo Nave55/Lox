@@ -1,0 +1,4 @@
+print "should not run";
+var = 3;
+print (1 + ;
+print 2

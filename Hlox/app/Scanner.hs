@@ -8,17 +8,17 @@ import Data.Maybe (fromMaybe)
 
 import qualified Data.ByteString.Char8 as BS
 
-tokenCreate :: TokenType -> BS.ByteString -> Maybe LoxValue -> Int -> Token
-tokenCreate t_type t_lexeme t_loxValue t_line =
-  Token { t_type, t_lexeme, t_loxValue, t_line }
+tokenCreate :: TokenType -> BS.ByteString -> Maybe Literal -> Int -> Token
+tokenCreate t_type t_lexeme t_literal t_line =
+  Token { t_type, t_lexeme, t_literal, t_line }
 
 locInit :: Int -> Loc
 locInit l = Loc { l_start = 0, l_curr = 0, l_line = l }
 
-scannerInit :: String -> Int -> Scanner
+scannerInit :: BS.ByteString -> Int -> Scanner
 scannerInit s_source line =
   Scanner
-    { s_source = BS.pack s_source
+    { s_source = s_source
     , s_tokens = []
     , s_loc    = locInit line
     , s_errors = []
@@ -85,7 +85,7 @@ scannerMatch sc expected
   | charAtScannerCur sc /= expected = (sc, False)
   | otherwise = (locUpdate (+1) sc LocCurr, True)
 
-scannerAddTokenWithLoxVal :: TokenType -> Maybe LoxValue -> Scanner -> Scanner
+scannerAddTokenWithLoxVal :: TokenType -> Maybe Literal -> Scanner -> Scanner
 scannerAddTokenWithLoxVal t_type loxVal sc =
   let text  = sliceScannerStartCurrent sc
       token = tokenCreate t_type text loxVal (l_line $ s_loc sc)
@@ -125,7 +125,7 @@ scanForStrings sc0
   | otherwise =
       let (sc1, _) = scannerAdvance sc0
           val      = sliceStartScannerCurrentOff sc1 1 (-1)
-          lit      = Just (L_STRING val)
+          lit      = Just (LIT_STRING val)
       in scannerAddTokenWithLoxVal STRING lit sc1
 
 scanForNumbers :: Scanner -> Scanner
@@ -151,7 +151,7 @@ scanForNumbers sc0 =
       let slice = sliceScannerStartCurrent sc
       in
         case bsToDouble slice of
-          Just d  -> Just (L_NUMBER d)
+          Just d  -> Just (LIT_NUMBER d)
           Nothing -> Nothing
 
 scanForKeywordsAndIdentifiers :: Scanner -> Scanner
@@ -322,7 +322,7 @@ prettyPrintToken token = do
   putStrLn "Token: "
   putStrLn $ "  type    = " ++ show (t_type token)
   putStrLn $ "  lexeme  = " ++ show (t_lexeme token)
-  putStrLn $ "  value   = " ++ show (t_loxValue token)
+  putStrLn $ "  value   = " ++ show (t_literal token)
   putStrLn $ "  line    = " ++ show (t_line token)
 
 data PpScanOp = PpErrors | PpTokens | PpTokensSource | PpTokensErrors | PpAll

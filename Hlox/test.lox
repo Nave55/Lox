@@ -52,15 +52,18 @@ fun fib(n) {
     return loop(n, 0, 1);
 }
 
-print "Class Example: ";
+print "Class Example";
 var a = A(30, 50);
 var b = B(10, 20);
 a.addXY();
 b.addXY();
 
-print "Fib Example: ";
+print "";
+print "Fib Example";
 fib(10);
 
-print "Range_to Example: ";
+print "";
+print "Range_to Example";
 range_to(1, 10, sqr);
 // range_to(1, 10, evens_odds);
+

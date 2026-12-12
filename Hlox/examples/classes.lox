@@ -1,0 +1,10 @@
+class A { method() { return "A method"; } greet() { print "A greet " + this.name; } }
+class B < A { init(n) { this.name = n; } method() { return "B then " + super.method(); } greet() { super.greet(); print "B greet"; } }
+var b = B("bob"); print b.method(); b.greet();
+print b.init("rob") == b; print b.name;
+class C < B { method() { return "C then " + super.method(); } }
+print C("c").method();
+var m = b.method; print m();
+print B; print b; print m; print clock;
+class Counter { init() { this.n = 0; return; } inc() { this.n += 1; return this; } }
+print Counter().inc().inc().inc().n;
