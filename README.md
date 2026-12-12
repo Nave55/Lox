@@ -17,7 +17,7 @@ Implementation of Lox from the book **Crafting Interpreters**
 
 ## hlox (Haskell jLox)
 
-A pure, persistent-structure implementation of jLox. \
+A haskell implementation of jLox. \
 To run type `cabal run Hlox -- "file.lox"` with the file path being optional.
 
 ### Notes
@@ -27,7 +27,6 @@ To run type `cabal run Hlox -- "file.lox"` with the file path being optional.
 - Implemented proper `for` statement
 - Added `break` and `continue`
 - Added some additional builtin functions
-- Uses persistent structures, so **no resolver class**
 
 ## c3lox (C3 cLox)
 
