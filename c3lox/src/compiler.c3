@@ -97,8 +97,6 @@ enum FunctionType : Uint8 {
 	SCRIPT,
 }
 
-// Everything that is specific to the one function currently being compiled.
-// (The book's `Compiler` struct.)
 struct FnCompiler {
 	Obj* function;                    // FUNC object being filled in
 	FunctionType type;

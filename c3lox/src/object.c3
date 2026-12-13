@@ -64,7 +64,7 @@ fn Obj* Vm.take_string(Vm* vm, String chars) {
 }
 
 // Copies chars (e.g. a lexeme pointing into the source) onto the heap.
-// (The book's copyString().)
+// The book's copyString()
 fn Obj* Vm.allocate_string(Vm* vm, String chars) {
 	return vm.take_string(chars.copy(mem));
 }

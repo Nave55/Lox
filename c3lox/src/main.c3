@@ -10,8 +10,6 @@ fn void run_file(String path) => @pool() {
 		os::exit(74);
 	}
 
-	// The VM's object list and globals live across the whole run (and across
-	// REPL lines), so they use the heap allocator, not tmem.
 	Vm vm;
 	vm.init(mem);
 	defer vm.free();
