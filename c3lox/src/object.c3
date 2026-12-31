@@ -55,7 +55,7 @@ fn Obj* Vm.allocate_obj(Vm* vm, ObjType type) {
 }
 
 // Takes ownership of chars that are already heap-allocated with `mem`.
-// (The book's takeString().)
+// The book's takeString()
 fn Obj* Vm.take_string(Vm* vm, String chars) {
 	Obj* obj = vm.allocate_obj(STRING);
 	obj.data.as_string = chars;

@@ -18,7 +18,6 @@ import Control.Monad.Trans.Except (throwE)
 import qualified Data.ByteString.Char8 as BS
 import qualified Data.Map.Strict       as SM
 
--- | A fresh, empty scope nested inside an optional parent.
 envNew :: Maybe Env -> IO Env
 envNew parent = do
   ref <- newIORef SM.empty
@@ -27,7 +26,6 @@ envNew parent = do
 envDefine :: Env -> BS.ByteString -> LoxValue -> IO ()
 envDefine env key val = modifyIORef' (e_values env) (SM.insert key val)
 
--- | Walk exactly @n@ scopes outward. The resolver guarantees the scope exists.
 ancestor :: Env -> Int -> Env
 ancestor env 0 = env
 ancestor env n =
@@ -39,7 +37,6 @@ undefinedVar :: Token -> Unwind
 undefinedVar tok =
   U_ERROR (loxError (t_line tok) ("Undefined variable '" <> t_lexeme tok <> "'."))
 
--- | Look up a resolved local. @envGetAt env n tok@.
 envGetAt :: Env -> Int -> Token -> Eval LoxValue
 envGetAt env n tok = do
   vals <- liftIO (readIORef (e_values (ancestor env n)))

@@ -64,7 +64,6 @@ stmtExec interp stmt = case stmt of
             when keepGoing loop
     in loop
 
-  -- The initializer lives in its own scope so `for (var i ...)` doesn't leak `i`.
   S_FOR initializer cond inc body -> do
     forEnv <- liftIO (envNew (Just env))
     let interp' = withEnv interp forEnv
@@ -98,7 +97,6 @@ stmtExec interp stmt = case stmt of
 
     liftIO (envDefine env (t_lexeme name) L_NIL)
 
-    -- methods of a subclass close over an extra scope that holds "super"
     methodEnv <- liftIO $ case mSuper of
       Nothing -> pure env
       Just k  -> do
@@ -126,7 +124,6 @@ stmtExec interp stmt = case stmt of
     exprToken _        (E_VARIABLE t _) = t
     exprToken fallback _                = fallback
 
--- | Run one loop iteration. Returns False if the loop should stop (break).
 runLoopBody :: Interpreter -> Stmt -> Eval Bool
 runLoopBody interp body =
   (stmtExec interp body >> pure True) `catchE` \u ->
@@ -135,7 +132,6 @@ runLoopBody interp body =
       U_CONTINUE -> pure True
       _          -> throwE u
 
--- | Execute statements directly in the given environment (no new scope).
 execBlock :: Interpreter -> Env -> [Stmt] -> Eval ()
 execBlock interp env = mapM_ (stmtExec (withEnv interp env))
 
@@ -199,7 +195,6 @@ exprEval interp expr = case expr of
         pure v
       _ -> runtimeError nameTok "Only instances have fields."
 
-  -- The resolver puts "super" at `n` and "this" one scope inside it.
   E_SUPER superTok methodTok depth -> do
     let n = fromMaybe 0 depth
     superVal <- envGetAt env n superTok
@@ -307,7 +302,6 @@ callFunction interp fn args = do
       U_RETURN v -> pure v
       _          -> throwE u
 
-  -- initializers always return `this`, even on a bare `return;`
   if lf_initializer fn
     then envGetAt (lf_closure fn) 0 (fd_name decl) { t_lexeme = "this" }
     else pure result
@@ -335,8 +329,6 @@ interpreterInit = do
   forM_ builtIns $ \(name, fn) -> envDefine globals name (L_NATIVE fn)
   pure Interpreter { i_globals = globals, i_environment = globals }
 
--- | Scan, parse and resolve the whole source; run it only if all three succeed.
---   Globals live in IORefs, so state persists across calls (used by the REPL).
 interpRun :: Interpreter -> BS.ByteString -> IO RunResult
 interpRun interp source = do
   let scanned = scannerRun (scannerInit source 1)
@@ -350,7 +342,6 @@ interpRun interp source = do
           case r of
             Right ()        -> pure RUN_OK
             Left (U_ERROR e) -> reportErrors [e] >> pure RUN_RUNTIME_ERROR
-            -- unreachable: the resolver rejects stray return/break/continue
             Left _          -> reportErrors ["Internal error: control flow escaped."]
                                  >> pure RUN_RUNTIME_ERROR
 

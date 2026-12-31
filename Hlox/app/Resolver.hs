@@ -17,7 +17,7 @@ data FunType   = FT_NONE | FT_FUNCTION | FT_METHOD | FT_INITIALIZER deriving (Eq
 data ClassType = CT_NONE | CT_CLASS | CT_SUBCLASS                  deriving (Eq)
 
 data RState = RState
-  { rs_scopes    :: [SM.Map BS.ByteString Bool]   -- innermost first; Bool = "defined"
+  { rs_scopes    :: [SM.Map BS.ByteString Bool]
   , rs_function  :: FunType
   , rs_class     :: ClassType
   , rs_loopDepth :: Int
@@ -49,7 +49,6 @@ endScope = modify' $ \s -> s { rs_scopes = drop 1 (rs_scopes s) }
 scoped :: R a -> R a
 scoped body = beginScope *> body <* endScope
 
--- | Run an action with some state fields temporarily replaced.
 locally :: (RState -> RState) -> R a -> R a
 locally f body = do
   saved <- get
@@ -64,7 +63,7 @@ declare :: Token -> R ()
 declare tok = do
   scopes <- gets rs_scopes
   case scopes of
-    []            -> pure ()   -- globals may be redeclared
+    []            -> pure ()
     (top : rest)  -> do
       when (SM.member (t_lexeme tok) top) $
         report tok "Already a variable with this name in this scope."
@@ -79,7 +78,6 @@ defineName name = modify' $ \s ->
     []          -> s
     (top : rest) -> s { rs_scopes = SM.insert name True top : rest }
 
--- | Distance to the innermost scope declaring this name; Nothing = global.
 resolveLocal :: BS.ByteString -> R Depth
 resolveLocal name = do
   scopes <- gets rs_scopes
@@ -101,7 +99,7 @@ resolveStmt stmt = case stmt of
 
   S_FUNCTION decl -> do
     declare (fd_name decl)
-    define (fd_name decl)          -- defined before the body: allows recursion
+    define (fd_name decl)
     S_FUNCTION <$> resolveFunction FT_FUNCTION decl
 
   S_CLASS name superclass methods -> do
@@ -150,8 +148,6 @@ resolveStmt stmt = case stmt of
     body' <- inLoop (resolveStmt body)
     pure (S_WHILE cond' body')
 
-  -- The interpreter gives a for-loop its own scope for the initializer, so the
-  -- loop variable doesn't leak. Mirror that here.
   S_FOR initializer cond inc body -> scoped $ do
     initializer' <- traverse resolveStmt initializer
     cond'        <- traverse resolveExpr cond
@@ -175,7 +171,6 @@ resolveStmt stmt = case stmt of
 
 resolveFunction :: FunType -> FunDecl -> R FunDecl
 resolveFunction ft (FunDecl name params body) =
-  -- a function body starts a fresh loop context: `break` can't escape it
   locally (\s -> s { rs_function = ft, rs_loopDepth = 0 }) $ scoped $ do
     forM_ params $ \p -> declare p *> define p
     FunDecl name params <$> mapM resolveStmt body

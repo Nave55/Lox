@@ -263,7 +263,6 @@ scanTokens sc0
   where
     initToken = tokenCreate EOF "" Nothing 1
     check sc' = checkBraces (s_tokens sc') sc' (initToken, 0) (initToken, 0)
-    -- checks for even amt of braces and parens
     checkBraces :: [Token] -> Scanner -> (Token, Int) -> (Token, Int) -> Scanner
     checkBraces [] sc' (p_tok, p_count) (b_tok, b_count) =
       let p_err =

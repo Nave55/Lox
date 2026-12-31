@@ -20,7 +20,6 @@ import Control.Monad.Trans.Except (throwE)
 import qualified Data.ByteString.Char8 as BS
 import qualified Data.Map.Strict       as SM
 
--- | Wrap the method's closure in a scope that defines "this".
 bindThis :: LoxFunction -> LoxInstance -> IO LoxFunction
 bindThis fn inst = do
   env <- envNew (Just (lf_closure fn))
@@ -31,7 +30,6 @@ bindThis fn inst = do
 instanceNew :: LoxClass -> IO LoxInstance
 instanceNew klass = LoxInstance klass <$> newIORef SM.empty
 
--- | Fields shadow methods; methods are bound to the instance on access.
 instanceGet :: LoxInstance -> Token -> Eval LoxValue
 instanceGet inst nameTok = do
   fields <- liftIO (readIORef (li_fields inst))

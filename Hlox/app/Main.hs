@@ -12,7 +12,6 @@ runFile path = do
   source <- BS.readFile path
   interp <- interpreterInit
   result <- interpRun interp source
-  -- exit codes from Crafting Interpreters (sysexits.h)
   case result of
     RUN_OK            -> pure ()
     RUN_STATIC_ERROR  -> exitWith (ExitFailure 65)

@@ -25,7 +25,6 @@ parserPrevious = p_prev
 parserIsAtEnd :: Parser -> Bool
 parserIsAtEnd p = t_type (parserPeek p) == EOF
 
--- | Advancing past EOF is a no-op, so error recovery can never run off the end.
 parserAdvance :: Parser -> Parser
 parserAdvance p@(Parser [] _ _)       = p
 parserAdvance (Parser (t:ts) _ cur)   = Parser ts cur t
@@ -49,7 +48,6 @@ parserConsume tt msg p
 errorAtCurrent :: Parser -> BS.ByteString -> Either BS.ByteString a
 errorAtCurrent p msg = Left (loxErrorAt (parserPeek p) msg)
 
--- | Skip tokens until a likely statement boundary.
 synchronize :: Parser -> Parser
 synchronize = go . parserAdvance
   where
@@ -72,7 +70,6 @@ parseProgram tokens = go (createParser tokens) [] []
             Left err        -> go (synchronize p) stmts (err : errs)
             Right (stmt, p1) -> go p1 (stmt : stmts) errs
 
--- | Left-associative binary operator chain.
 binaryChain :: [TokenType] -> (Parser -> PResult Expr) -> (Expr -> Token -> Expr -> Expr)
             -> Parser -> PResult Expr
 binaryChain ops operand mk p0 = do
@@ -103,7 +100,6 @@ parseAssignment p0 = do
     then Right (expr, p1)
     else do
       let opTok = parserPrevious p2
-          -- `a += b` is `a = a + b`; reuse the operator token with a new type
           compound =
             case t_type opTok of
               PLUS_EQUAL  -> Just opTok { t_type = PLUS }
@@ -117,7 +113,6 @@ parseAssignment p0 = do
           let rhs = maybe value (\op -> E_BINARY expr op value) compound
           in Right (E_ASSIGN tok rhs Nothing, p3)
 
-        -- the object expression is evaluated once, even for `+=`
         E_GET obj nameTok -> Right (E_SET obj nameTok compound value, p3)
 
         _ -> Left (loxErrorAt opTok "Invalid assignment target.")
@@ -247,7 +242,6 @@ stmtExpression p0 = do
   (p2, _)    <- parserConsume SEMICOLON "Expect ';' after expression." p1
   Right (S_EXPRESSION expr, p2)
 
--- | Statements up to and including the closing '}'.
 stmtBlock :: Parser -> PResult [Stmt]
 stmtBlock p0 = loop p0 []
   where
@@ -259,7 +253,6 @@ stmtBlock p0 = loop p0 []
           (p2, _) <- parserConsume RIGHT_BRACE "Expect '}' after block." p
           Right (reverse acc, p2)
 
--- | Loop bodies in this dialect must be blocks.
 loopBody :: BS.ByteString -> Parser -> PResult Stmt
 loopBody what p0 =
   case parserMatch [LEFT_BRACE] p0 of

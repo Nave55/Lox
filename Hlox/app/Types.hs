@@ -47,27 +47,23 @@ data LoxValue
   | L_CLASS    LoxClass
   | L_INSTANCE LoxInstance
 
--- Lox equality: primitives by value, everything else by identity.
 instance Eq LoxValue where
   L_NIL        == L_NIL        = True
   L_BOOL a     == L_BOOL b     = a == b
   L_STRING a   == L_STRING b   = a == b
-  L_NUMBER a   == L_NUMBER b   = a == b          -- IEEE semantics, like jlox (NaN /= NaN)
+  L_NUMBER a   == L_NUMBER b   = a == b
   L_NATIVE a   == L_NATIVE b   = ln_name a == ln_name b
   L_FUN a      == L_FUN b      = lf_id a == lf_id b
   L_CLASS a    == L_CLASS b    = lc_id a == lc_id b
-  L_INSTANCE a == L_INSTANCE b = li_fields a == li_fields b   -- IORef identity
+  L_INSTANCE a == L_INSTANCE b = li_fields a == li_fields b
   _            == _            = False
 
--- | Native (Haskell-implemented) function.
 data LoxNative = LoxNative
   { ln_name  :: BS.ByteString
   , ln_arity :: Int
   , ln_fn    :: Token -> [LoxValue] -> Eval LoxValue
   }
 
--- | User-defined function or method. The closure is a live, mutable
---   environment, so functions see later changes to captured variables.
 data LoxFunction = LoxFunction
   { lf_decl        :: FunDecl
   , lf_closure     :: Env
@@ -82,7 +78,6 @@ data LoxClass = LoxClass
   , lc_id      :: Unique
   }
 
--- | Instances are shared by reference: every alias sees the same fields.
 data LoxInstance = LoxInstance
   { li_class  :: LoxClass
   , li_fields :: IORef (SM.Map BS.ByteString LoxValue)
@@ -109,7 +104,6 @@ data Token = Token
   }
   deriving (Show)
 
--- | Literal values that can appear in source code.
 data Literal = LIT_NUMBER Double | LIT_STRING BS.ByteString
   deriving (Show, Eq)
 
@@ -128,8 +122,6 @@ data Scanner = Scanner
   }
   deriving (Show)
 
--- | Number of scopes between a variable use and its declaration, filled in by
---   the resolver. 'Nothing' means "global".
 type Depth = Maybe Int
 
 data Expr
