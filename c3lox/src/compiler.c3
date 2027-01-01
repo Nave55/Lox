@@ -98,19 +98,15 @@ enum FunctionType : Uint8 {
 }
 
 struct FnCompiler {
-	Obj* function;                    // FUNC object being filled in
+	Obj* function;
 	FunctionType type;
 	Local[UINT8_COUNT] locals;
 	sz locals_count;
 	sz scope_depth;
-	Loop* current_loop;               // per function: `break` can't escape a fun
-	HashMap{String, Uint8} global_map; // per function: each one has its own constant table
+	Loop* current_loop;
+	HashMap{String, Uint8} global_map;
 }
 
-// The shared front end: one scanner, one parser, and a stack of function
-// compilers. The stack is a List of pointers instead of the book's
-// `enclosing` linked list. Each FnCompiler lives on the C stack in
-// compile()/function(), so the pointers stay valid even when the List grows.
 struct Compiler {
 	LoxScanner scanner;
 	Parser parser;
@@ -132,13 +128,10 @@ fn void FnCompiler.init(FnCompiler* fc, Vm* vm, FunctionType type) {
 	fc.global_map.init(tmem, 16);
 	fc.function = vm.allocate_function();
 
-	// init runs right after the function's name was consumed.
 	if (type != SCRIPT) {
 		fc.function.data.as_func.name = vm.compiler.parser.previous.lexeme.copy(mem);
 	}
 
-	// Slot 0 is reserved for the VM (it holds the function being called).
-	// An empty name means user code can never refer to it.
 	Local* local = &fc.locals[fc.locals_count++];
 	local.depth = 0;
 	local.name.lexeme = "";
@@ -179,7 +172,6 @@ fn void emit_byte(Vm* vm, Uint8 byte) {
 	current_chunk(vm).write(byte, vm.compiler.parser.previous.line);
 }
 
-// Falling off the end of a function implicitly returns nil.
 fn void emit_return(Vm* vm) {
 	emit_byte(vm, Op.NIL);
 	emit_byte(vm, Op.RETURN);
@@ -349,7 +341,6 @@ fn Uint8 argument_list(Vm* vm) {
 	return arg_count;
 }
 
-// `(` as an infix operator: the callee is already on the stack.
 fn void call(Vm* vm, bool can_assign) {
 	Uint8 arg_count = argument_list(vm);
 	emit_bytes(vm, Op.CALL, arg_count);
@@ -426,7 +417,7 @@ fn void or_(Vm* vm, bool can_assign) {
 
 fn void string(Vm* vm, bool can_assign) {
 	String inner = vm.compiler.parser.previous.lexeme[1..^2];
-	Obj* c       = vm.allocate_string(inner);
+	Obj* c       = vm.copy_string(inner);
 	emit_constant(vm, obj_val(c));
 }
 
@@ -439,8 +430,6 @@ fn void literal(Vm* vm, bool can_assign) {
 	}
 }
 
-// Finishes the innermost function, pops its compiler, and hands back the
-// finished FUNC object.
 fn Obj* end_compiler(Vm* vm) {
 	emit_return(vm);
 	Obj* function = current(vm).function;
@@ -471,7 +460,6 @@ fn void end_scope(Vm* vm) {
 
 fn bool identifiers_equal(LoxToken* a, LoxToken* b) {
 	if (a.lexeme.len != b.lexeme.len) return false;
-	// Compare contents explicitly; the two lexemes are different slices.
 	foreach (i, c : a.lexeme) {
 		if (c != b.lexeme[i]) return false;
 	}
@@ -505,7 +493,6 @@ fn void add_local(Vm* vm, LoxToken name) {
 
 fn void mark_initialized(Vm* vm) {
 	FnCompiler* fc = current(vm);
-	// A top-level fun declaration binds a global: no local to mark.
 	if (fc.scope_depth == 0) return;
 	fc.locals[fc.locals_count - 1].depth = fc.scope_depth;
 }
@@ -775,12 +762,9 @@ fn void var_declaration(Vm* vm) {
 	define_variable(vm, global);
 }
 
-// Compiles the parameter list and body into a new FUNC object, then emits
-// code in the *enclosing* function to load it as a constant.
 fn void function(Vm* vm, FunctionType type) {
 	FnCompiler fc;
 	fc.init(vm, type);
-	// No matching end_scope: the whole FnCompiler is thrown away at the end.
 	begin_scope(vm);
 
 	consume(vm, LEFT_PAREN, "Expect '(' after function name.");
@@ -805,7 +789,6 @@ fn void function(Vm* vm, FunctionType type) {
 
 fn void fun_declaration(Vm* vm) {
 	Uint8 global = parse_variable(vm, "Expect function name.");
-	// Initialized before the body compiles, so the function can recurse.
 	mark_initialized(vm);
 	function(vm, FUNCTION);
 	define_variable(vm, global);
@@ -851,7 +834,6 @@ fn void synchronize(Vm* vm) {
 	}
 }
 
-// Compiles the whole program into the implicit top-level <script> function.
 fn Obj*? compile(Vm* vm, char[] source) {
 	vm.compiler.reset(source);
 

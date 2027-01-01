@@ -14,13 +14,13 @@ constset ObjType : inline Uint8 {
 }
 
 struct ObjFunction {
-	String name;   // empty for the top-level <script>
+	String name;
 	Chunk chunk;
 	sz arity;
 }
 
 union ObjData {
-	String as_string; // heap-owned chars, like the book's ObjString
+	String as_string;
 	String as_ident;
 	ObjFunction as_func;
 	NativeFn as_native;
@@ -54,8 +54,6 @@ fn Obj* Vm.allocate_obj(Vm* vm, ObjType type) {
 	return obj;
 }
 
-// Takes ownership of chars that are already heap-allocated with `mem`.
-// The book's takeString()
 fn Obj* Vm.take_string(Vm* vm, String chars) {
 	Obj* obj = vm.allocate_obj(STRING);
 	obj.data.as_string = chars;
@@ -63,15 +61,10 @@ fn Obj* Vm.take_string(Vm* vm, String chars) {
 	return obj;
 }
 
-// Copies chars (e.g. a lexeme pointing into the source) onto the heap.
-// The book's copyString()
-fn Obj* Vm.allocate_string(Vm* vm, String chars) {
+fn Obj* Vm.copy_string(Vm* vm, String chars) {
 	return vm.take_string(chars.copy(mem));
 }
 
-// allocates obj and a heap copy of the name.
-// The lexeme points into the source, which (in the REPL) is freed after each
-// line, but function chunks now keep these constants alive across lines.
 fn Obj* Vm.allocate_ident(Vm* vm, String str) {
 	Obj* obj = vm.allocate_obj(IDENT);
 	obj.data.as_ident = str.copy(mem);
@@ -79,8 +72,6 @@ fn Obj* Vm.allocate_ident(Vm* vm, String str) {
 	return obj;
 }
 
-// allocates obj and chunk values in a blank state: no name, zero arity.
-// Uses the heap allocator because functions outlive a single compile.
 fn Obj* Vm.allocate_function(Vm* vm) {
 	Obj* obj = vm.allocate_obj(FUNC);
 	ObjFunction* func = &obj.data.as_func;

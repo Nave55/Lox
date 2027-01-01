@@ -53,8 +53,8 @@ fn bool values_equal(Value a, Value b) {
 		case OBJ:
 			if (obj_type(a) != obj_type(b)) return false;
 			switch (obj_type(a)) {
-				case STRING: return as_string(a) == as_string(b); // compares contents
-				default: return as_obj(a) == as_obj(b); // functions, natives: identity
+				case STRING: return as_string(a) == as_string(b);
+				default: return as_obj(a) == as_obj(b);
 			}
 	}
 }

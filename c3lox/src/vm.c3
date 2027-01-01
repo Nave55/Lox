@@ -247,12 +247,10 @@ fn void? Vm.run(Vm* vm) {
 				Value result = vm.pop();
 				vm.frame_count--;
 				if (vm.frame_count == 0) {
-					vm.pop(); // the top-level script function
+					vm.pop();
 					return;
 				}
 
-				// Discard the callee's whole window (args included),
-				// then leave the result where the callee used to be.
 				vm.stack_top = frame.slots;
 				vm.push(result);
 				frame = &vm.frames[vm.frame_count - 1];
@@ -275,7 +273,6 @@ fn Value Vm.pop(Vm* vm) => vm.stack[--vm.stack_top];
 fn Value Vm.peek(Vm* vm, sz distance) => vm.stack[vm.stack_top - distance - 1];
 fn bool is_falsey(Value value) => is_nil(value) || (is_bool(value) && !as_bool(value));
 
-// Builds a brand-new string; neither operand is modified.
 fn void Vm.concatenate(Vm* vm) {
 	String b = as_string(vm.pop());
 	String a = as_string(vm.pop());
